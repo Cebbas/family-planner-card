@@ -125,6 +125,26 @@ kvar och sorterar automatiskt på närmast i tid.
   dagar sedan").
 - Poster utan giltigt datum eller med ogiltig entitet hoppas över tyst.
 
+### Kalenderhändelser i nedräkningen
+
+Vill du räkna ner till en enskild kalenderhändelse, t.ex. en match, behövs
+ingen sensor. Öppna händelsen i veckoschemat eller månadskalendern och
+kryssa i **Visa i nedräkningen** (rutan finns även när du skapar en ny
+händelse). Den dyker då upp i nedräkningsraden med
+titeln och ikonen från ikon-nyckelorden (annars en kalenderikon), och
+sorteras in bland de andra nedräkningarna.
+
+- Sparas direkt i integrationen, precis som "Dölj i vecko-/månadskalender",
+  så det fungerar även för skrivskyddade kalendrar (t.ex. en
+  prenumererad spelschemakalender).
+- Kortet sparar en kopia av titel och starttid, så händelser långt fram
+  fungerar utan att kortet hämtar månader av kalenderdata. Kopian
+  uppdateras när du sparar händelsen i kortet, och när kortet ser att
+  den ändrats i källkalendern (t.ex. en flyttad match) - så fort den
+  ligger i den månad/vecka som visas.
+- Flyttar du händelsen till en annan kalender tas den bort ur nedräkningen.
+- Händelsen försvinner ur nedräkningen dagen efter att den har passerat.
+
 Exempel på sensor:
 
 ```yaml
@@ -149,6 +169,21 @@ prognosdata (t.ex. redan passerade dagar i veckan, eller dagar längre bort
 
 Prognosen cachas i 20 minuter innan den hämtas på nytt, så kortet inte
 spammar väder-API:et.
+
+## Tjänst: `family_planner.set_calendar_color`
+
+Sätter färgen på alla personer, delade kalendrar och borta-kalendrar som
+använder någon av de angivna kalendrarna. Används av Cal Combiners
+färgval, men går att anropa från automationer också:
+
+```yaml
+action: family_planner.set_calendar_color
+data:
+  entity_id: calendar.manchester_united
+  color: "#e74c3c"
+```
+
+Svarar med vilka poster som ändrades (`changed`).
 
 ## Ikon-nyckelord (matcha ord i händelser mot en ikon)
 

@@ -235,6 +235,18 @@ kommande events per person och skickar en notis för de som ligger inom
 påminnelsefönstret och inte redan notifierats om, plus ett sätt att sätta
 påminnelsetid globalt eller per person/kalender i sidopanelen.
 
+## Kalenderhändelser i nedräkningen
+✅ Klar (0.5.2). Kryssrutan "Visa i nedräkningen" i redigera-dialogen
+lägger händelsen i nedräkningsraden. Sparas som en ögonblicksbild (titel +
+start) i integrationens lagring för dolda händelser
+(`family_planner/get_event_countdowns`/`set_event_countdown`).
+
+✅ Klar (0.5.2): kopian följer ändringar i källkalendern när kortet ser
+händelsen i vecko-/månadsdatan, och kryssrutan finns även när man skapar
+en ny händelse.
+
+Möjligt nästa steg: en lista över markerade händelser i sidopanelen.
+
 ## Dynamisk text i nedräkningsnamnet
 Just nu är `name` på en nedräkning en helt statisk text. Låt den innehålla
 platshållare som fylls i från sensorns attribut vid rendering, t.ex. skriva

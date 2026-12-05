@@ -9,5 +9,21 @@
     "abort": {
       "single_instance_allowed": "Family Planner is already configured - only a single instance is needed."
     }
+  },
+  "services": {
+    "set_calendar_color": {
+      "name": "Set calendar color",
+      "description": "Sets the color on every person, shared calendar and away calendar that uses one of the selected calendars.",
+      "fields": {
+        "entity_id": {
+          "name": "Calendars",
+          "description": "The calendar entities whose color to set."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Hex color, e.g. #e74c3c."
+        }
+      }
+    }
   }
 }

@@ -1,0 +1,13 @@
+set_calendar_color:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: calendar
+          multiple: true
+    color:
+      required: true
+      example: "#e74c3c"
+      selector:
+        text:

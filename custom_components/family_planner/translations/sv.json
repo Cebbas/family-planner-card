@@ -9,5 +9,21 @@
     "abort": {
       "single_instance_allowed": "Family Planner är redan konfigurerat - bara en instans behövs."
     }
+  },
+  "services": {
+    "set_calendar_color": {
+      "name": "Sätt kalenderfärg",
+      "description": "Sätter färgen på alla personer, delade kalendrar och borta-kalendrar som använder någon av de valda kalendrarna.",
+      "fields": {
+        "entity_id": {
+          "name": "Kalendrar",
+          "description": "Kalenderentiteterna vars färg ska sättas."
+        },
+        "color": {
+          "name": "Färg",
+          "description": "Hex-färg, t.ex. #e74c3c."
+        }
+      }
+    }
   }
 }

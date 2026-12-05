@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from functools import partial
+from datetime import date
 from pathlib import Path
 
 import voluptuous as vol
@@ -33,8 +35,10 @@ from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .reminders import FamilyPlannerReminders
 from .const import (
@@ -100,6 +104,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_save_config)
     websocket_api.async_register_command(hass, ws_get_hidden_events)
     websocket_api.async_register_command(hass, ws_set_event_hidden)
+    websocket_api.async_register_command(hass, ws_get_event_countdowns)
+    websocket_api.async_register_command(hass, ws_set_event_countdown)
+
+    # Publik väg för andra integrationer (t.ex. Cal Combiners färgval) att
+    # ändra konfigurationen - går via samma lås och påminnelse-uppdatering
+    # som sidopanelens save_config, istället för att skriva lagringen direkt.
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CALENDAR_COLOR,
+        partial(_async_handle_set_calendar_color, hass),
+        schema=SET_CALENDAR_COLOR_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
 
     # VIKTIGT: URL:en måste vara stabil (ingen ?v=<version>-parameter
     # eller liknande) - _async_ensure_lovelace_resource lägger bara till
@@ -146,6 +163,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.pop(REMINDERS_DATA_KEY, None)
     hass.data.pop(CONFIG_LOCK_KEY, None)
     hass.data.pop(HIDDEN_EVENTS_LOCK_KEY, None)
+    hass.services.async_remove(DOMAIN, SERVICE_SET_CALENDAR_COLOR)
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     await _async_remove_lovelace_resource(hass, f"{STATIC_URL_BASE}/{CARD_FILENAME}")
     return True
@@ -276,6 +294,53 @@ class _NoCacheJsView(HomeAssistantView):
 def _get_store(hass: HomeAssistant) -> Store:
     """Return the config store (single_config_entry_only guarantees exactly one)."""
     return hass.data[DOMAIN]
+
+
+SERVICE_SET_CALENDAR_COLOR = "set_calendar_color"
+_COLOR_RE = r"^#[0-9a-fA-F]{6}$"
+SET_CALENDAR_COLOR_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): vol.All(cv.ensure_list, [cv.entity_id]),
+        vol.Required("color"): vol.All(str, vol.Match(_COLOR_RE)),
+    }
+)
+
+
+async def async_set_calendar_color(hass: HomeAssistant, entity_ids: set[str], color: str) -> list[str]:
+    """Set the color on every person/calendar/away calendar using one of `entity_ids`.
+
+    Returns the names of the entries that changed. Runs under the same lock
+    as save_config and tells the reminders the config changed, so a panel
+    save at the same moment can't silently overwrite it (or vice versa).
+    """
+    color = color.lower()
+    changed: list[str] = []
+    async with hass.data[CONFIG_LOCK_KEY]:
+        config = await _get_store(hass).async_load() or {}
+        for section, key in (("persons", "calendar_entity"), ("calendars", "entity"), ("away_calendars", "entity")):
+            items = config.get(section)
+            if not isinstance(items, list):
+                continue
+            for idx, item in enumerate(items):
+                if (
+                    isinstance(item, dict)
+                    and item.get(key) in entity_ids
+                    and (item.get("color") or "").lower() != color
+                ):
+                    items[idx] = {**item, "color": color}
+                    changed.append(str(item.get("name") or item.get(key)))
+        if changed:
+            await _get_store(hass).async_save(config)
+    if changed:
+        reminders = hass.data.get(REMINDERS_DATA_KEY)
+        if reminders is not None:
+            reminders.mark_config_changed()
+    return changed
+
+
+async def _async_handle_set_calendar_color(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    changed = await async_set_calendar_color(hass, set(call.data["entity_id"]), call.data["color"])
+    return {"changed": changed}
 
 
 def _get_hidden_events_store(hass: HomeAssistant) -> Store:
@@ -426,11 +491,93 @@ async def ws_set_event_hidden(
     store = _get_hidden_events_store(hass)
     key = f"{msg['entity_id']}|{msg['uid']}"
     async with hass.data[HIDDEN_EVENTS_LOCK_KEY]:
-        data = await store.async_load()
-        keys = set((data or {}).get("keys", []))
+        data = dict(await store.async_load() or {})
+        keys = set(data.get("keys", []))
         if msg["hidden"]:
             keys.add(key)
         else:
             keys.discard(key)
-        await store.async_save({"keys": sorted(keys)})
+        # Samma lagring håller även händelse-nedräkningarna (se
+        # ws_set_event_countdown) - behåll dem, skriv bara om "keys".
+        data["keys"] = sorted(keys)
+        await store.async_save(data)
     connection.send_result(msg["id"], {"keys": sorted(keys)})
+
+
+def _countdown_is_past(start: str, today: date) -> bool:
+    """True when an event countdown's start date is before today (or unreadable)."""
+    try:
+        return date.fromisoformat(str(start)[:10]) < today
+    except ValueError:
+        return True
+
+
+@websocket_api.websocket_command({vol.Required("type"): "family_planner/get_event_countdowns"})
+@websocket_api.async_response
+async def ws_get_event_countdowns(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Return calendar events marked "Visa i nedräkningen" in the edit dialog.
+
+    Each item is a snapshot (entity_id, uid, summary, start) taken when the
+    event was marked or last saved from the card, so the countdown works
+    for events months ahead without fetching that far in every calendar.
+    Kept in the same store and behind the same lock as hidden events - also
+    a per-event view preference that must work on read-only calendars.
+    """
+    data = await _get_hidden_events_store(hass).async_load()
+    today = dt_util.now().date()
+    items = [
+        item
+        for item in ((data or {}).get("countdowns") or {}).values()
+        if not _countdown_is_past(item.get("start", ""), today)
+    ]
+    connection.send_result(msg["id"], {"items": sorted(items, key=lambda i: str(i.get("start")))})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "family_planner/set_event_countdown",
+        vol.Required("entity_id"): str,
+        vol.Required("uid"): str,
+        vol.Required("enabled"): bool,
+        vol.Optional("summary", default=""): vol.All(str, vol.Length(max=200)),
+        vol.Optional("start", default=""): vol.All(str, vol.Length(max=40)),
+    }
+)
+@websocket_api.async_response
+async def ws_set_event_countdown(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Add/update (enabled) or remove a single event from the countdown row."""
+    key = f"{msg['entity_id']}|{msg['uid']}"
+    if msg["enabled"]:
+        try:
+            date.fromisoformat(msg["start"][:10])
+        except ValueError:
+            connection.send_error(msg["id"], "invalid_start", "start måste vara ett ISO-datum")
+            return
+    store = _get_hidden_events_store(hass)
+    today = dt_util.now().date()
+    async with hass.data[HIDDEN_EVENTS_LOCK_KEY]:
+        data = dict(await store.async_load() or {})
+        countdowns = {
+            k: v
+            for k, v in (data.get("countdowns") or {}).items()
+            if not _countdown_is_past(v.get("start", ""), today)
+        }
+        if msg["enabled"]:
+            countdowns[key] = {
+                "entity_id": msg["entity_id"],
+                "uid": msg["uid"],
+                "summary": msg["summary"],
+                "start": msg["start"],
+            }
+        else:
+            countdowns.pop(key, None)
+        data["countdowns"] = countdowns
+        data.setdefault("keys", [])
+        await store.async_save(data)
+    connection.send_result(
+        msg["id"], {"items": sorted(countdowns.values(), key=lambda i: str(i.get("start")))}
+    )

@@ -899,6 +899,46 @@ class FamilyPlannerCard extends HTMLElement {
     }
   }
 
+  // Håller nedräkningens kopia (titel + start) i synk med kalendern: hittas
+  // en markerad händelse i nyss hämtad data med annan titel eller tid -
+  // t.ex. en match som flyttats i källkalendern - skrivs kopian om. Händelser
+  // utanför det hämtade fönstret lämnas orörda (vi vet inget om dem).
+  _syncEventCountdowns(data) {
+    if (!data || this._eventCountdowns.length === 0) return;
+    this._eventCountdowns.forEach((cd) => {
+      const events = data[cd.entity_id];
+      if (!Array.isArray(events)) return;
+      const hashAt = cd.uid.indexOf("#");
+      const uid = hashAt >= 0 ? cd.uid.slice(0, hashAt) : cd.uid;
+      const rid = hashAt >= 0 ? cd.uid.slice(hashAt + 1) : null;
+      const ev = events.find((e) => e.uid === uid && (!rid || e.recurrence_id === rid));
+      if (!ev) return;
+      const start = ev.start && (ev.start.dateTime || ev.start.date);
+      if (!start) return;
+      const sameStart = new Date(start).getTime() === new Date(cd.start).getTime();
+      if (sameStart && (ev.summary || "") === (cd.summary || "")) return;
+      this._setEventCountdown(cd.entity_id, cd.uid, true, ev.summary || "", start).then(() => this._update());
+    });
+  }
+
+  // En ny händelse har inget uid förrän den sparats, och calendar/event/
+  // create svarar inte med det - leta därför upp den i målkalendern på
+  // titel + starttid och lägg den i nedräkningen.
+  async _addCreatedEventToCountdown(ce) {
+    const day = new Date(`${ce.startIso}T00:00:00`);
+    const end = new Date(day);
+    end.setDate(end.getDate() + 2);
+    const data = await this._fetchCalendarEvents([ce.targetEntity], day, end);
+    const wantStart = new Date(this._creatingEventStart(ce)).getTime();
+    const ev = (data[ce.targetEntity] || []).find((e) => {
+      const start = e.start && (e.start.dateTime || e.start.date);
+      return e.uid && (e.summary || "") === ce.summary && start && new Date(start).getTime() === wantStart;
+    });
+    if (!ev) return;
+    const cdUid = ev.recurrence_id ? `${ev.uid}#${ev.recurrence_id}` : ev.uid;
+    await this._setEventCountdown(ce.targetEntity, cdUid, true, ev.summary || "", ev.start.dateTime || ev.start.date);
+  }
+
   // Start (ISO-datum eller datum+tid) för dialogens nuvarande värden.
   _creatingEventStart(ce) {
     return ce.allDay ? ce.startIso : `${ce.startIso}T${ce.startTime}:00`;
@@ -1129,6 +1169,7 @@ class FamilyPlannerCard extends HTMLElement {
       const generation = fpcEventsGeneration;
       const data = await this._fetchCalendarEvents(entityIds, gridStart, gridEnd);
       this._monthEventsCache = { key: monthKey, fetchedAt: this._cacheStamp(entityIds), generation, data };
+      this._syncEventCountdowns(data);
     } finally {
       this._monthEventsLoading = false;
     }
@@ -1166,6 +1207,7 @@ class FamilyPlannerCard extends HTMLElement {
       const generation = fpcEventsGeneration;
       const data = await this._fetchCalendarEvents(entityIds, gridStart, gridEnd);
       this._weekEventsCache = { key: weekKey, fetchedAt: this._cacheStamp(entityIds), generation, data };
+      this._syncEventCountdowns(data);
     } finally {
       this._weekEventsLoading = false;
     }
@@ -2610,6 +2652,13 @@ class FamilyPlannerCard extends HTMLElement {
     this._creatingEventSaving = false;
     // Tömmer även den delade cachen, så andra kort på sidan hämtar om.
     fpcInvalidateCalendarEvents();
+    if (ce.countdown) {
+      try {
+        await this._addCreatedEventToCountdown(ce);
+      } catch (err) {
+        // Hittades inte - händelsen är sparad ändå; kan markeras i efterhand.
+      }
+    }
     this._monthEventsCache = null;
     this._weekEventsCache = null;
     this._creatingEvent = null;
@@ -3434,7 +3483,12 @@ class FamilyPlannerCard extends HTMLElement {
           lokala vyinställningar, kräver inte att kalendern går att skriva till.
         </div>
         `
-            : ""
+            : `
+        <div class="fpc-create-checkbox-row">
+          <input type="checkbox" id="fpc-ce-countdown" ${ce.countdown ? "checked" : ""} />
+          <label for="fpc-ce-countdown">Visa i nedräkningen</label>
+        </div>
+        `
         }
         ${
           // Att lägga till/ändra upprepning stöds vid redigering också
@@ -3596,6 +3650,9 @@ class FamilyPlannerCard extends HTMLElement {
       countdownInput.addEventListener("change", async (ev) => {
         const checked = ev.target.checked;
         this._creatingEvent.countdown = checked;
+        // Ny händelse: inget uid än - läggs till när den sparats, se
+        // _addCreatedEventToCountdown.
+        if (!this._creatingEvent.uid) return;
         // Sparas direkt, precis som "Dölj" ovan. Titel/start tas från
         // dialogen just nu - och uppdateras igen när händelsen sparas.
         const cur = this._creatingEvent;

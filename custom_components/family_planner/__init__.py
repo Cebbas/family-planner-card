@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from functools import partial
 from datetime import date
 from pathlib import Path
 
@@ -34,7 +35,8 @@ from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -105,6 +107,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_get_event_countdowns)
     websocket_api.async_register_command(hass, ws_set_event_countdown)
 
+    # Publik väg för andra integrationer (t.ex. Cal Combiners färgval) att
+    # ändra konfigurationen - går via samma lås och påminnelse-uppdatering
+    # som sidopanelens save_config, istället för att skriva lagringen direkt.
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CALENDAR_COLOR,
+        partial(_async_handle_set_calendar_color, hass),
+        schema=SET_CALENDAR_COLOR_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
     # VIKTIGT: URL:en måste vara stabil (ingen ?v=<version>-parameter
     # eller liknande) - _async_ensure_lovelace_resource lägger bara till
     # posten en gång (idempotent på url:en) och skulle annars lägga till
@@ -150,6 +163,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.pop(REMINDERS_DATA_KEY, None)
     hass.data.pop(CONFIG_LOCK_KEY, None)
     hass.data.pop(HIDDEN_EVENTS_LOCK_KEY, None)
+    hass.services.async_remove(DOMAIN, SERVICE_SET_CALENDAR_COLOR)
     frontend.async_remove_panel(hass, PANEL_URL_PATH)
     await _async_remove_lovelace_resource(hass, f"{STATIC_URL_BASE}/{CARD_FILENAME}")
     return True
@@ -280,6 +294,53 @@ class _NoCacheJsView(HomeAssistantView):
 def _get_store(hass: HomeAssistant) -> Store:
     """Return the config store (single_config_entry_only guarantees exactly one)."""
     return hass.data[DOMAIN]
+
+
+SERVICE_SET_CALENDAR_COLOR = "set_calendar_color"
+_COLOR_RE = r"^#[0-9a-fA-F]{6}$"
+SET_CALENDAR_COLOR_SCHEMA = vol.Schema(
+    {
+        vol.Required("entity_id"): vol.All(cv.ensure_list, [cv.entity_id]),
+        vol.Required("color"): vol.All(str, vol.Match(_COLOR_RE)),
+    }
+)
+
+
+async def async_set_calendar_color(hass: HomeAssistant, entity_ids: set[str], color: str) -> list[str]:
+    """Set the color on every person/calendar/away calendar using one of `entity_ids`.
+
+    Returns the names of the entries that changed. Runs under the same lock
+    as save_config and tells the reminders the config changed, so a panel
+    save at the same moment can't silently overwrite it (or vice versa).
+    """
+    color = color.lower()
+    changed: list[str] = []
+    async with hass.data[CONFIG_LOCK_KEY]:
+        config = await _get_store(hass).async_load() or {}
+        for section, key in (("persons", "calendar_entity"), ("calendars", "entity"), ("away_calendars", "entity")):
+            items = config.get(section)
+            if not isinstance(items, list):
+                continue
+            for idx, item in enumerate(items):
+                if (
+                    isinstance(item, dict)
+                    and item.get(key) in entity_ids
+                    and (item.get("color") or "").lower() != color
+                ):
+                    items[idx] = {**item, "color": color}
+                    changed.append(str(item.get("name") or item.get(key)))
+        if changed:
+            await _get_store(hass).async_save(config)
+    if changed:
+        reminders = hass.data.get(REMINDERS_DATA_KEY)
+        if reminders is not None:
+            reminders.mark_config_changed()
+    return changed
+
+
+async def _async_handle_set_calendar_color(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    changed = await async_set_calendar_color(hass, set(call.data["entity_id"]), call.data["color"])
+    return {"changed": changed}
 
 
 def _get_hidden_events_store(hass: HomeAssistant) -> Store:

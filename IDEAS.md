@@ -241,9 +241,11 @@ lägger händelsen i nedräkningsraden. Sparas som en ögonblicksbild (titel +
 start) i integrationens lagring för dolda händelser
 (`family_planner/get_event_countdowns`/`set_event_countdown`).
 
-Möjliga nästa steg: följa ändringar som görs direkt i källkalendern (t.ex.
-uppdatera kopian när kortet ser händelsen i vecko-/månadsdatan), kryssrutan
-även när man skapar en ny händelse, och en lista över dem i sidopanelen.
+✅ Klar (0.5.2): kopian följer ändringar i källkalendern när kortet ser
+händelsen i vecko-/månadsdatan, och kryssrutan finns även när man skapar
+en ny händelse.
+
+Möjligt nästa steg: en lista över markerade händelser i sidopanelen.
 
 ## Dynamisk text i nedräkningsnamnet
 Just nu är `name` på en nedräkning en helt statisk text. Låt den innehålla

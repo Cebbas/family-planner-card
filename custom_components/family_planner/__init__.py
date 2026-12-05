@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from datetime import date
 from pathlib import Path
 
 import voluptuous as vol
@@ -35,6 +36,7 @@ from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .reminders import FamilyPlannerReminders
 from .const import (
@@ -100,6 +102,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     websocket_api.async_register_command(hass, ws_save_config)
     websocket_api.async_register_command(hass, ws_get_hidden_events)
     websocket_api.async_register_command(hass, ws_set_event_hidden)
+    websocket_api.async_register_command(hass, ws_get_event_countdowns)
+    websocket_api.async_register_command(hass, ws_set_event_countdown)
 
     # VIKTIGT: URL:en måste vara stabil (ingen ?v=<version>-parameter
     # eller liknande) - _async_ensure_lovelace_resource lägger bara till
@@ -426,11 +430,93 @@ async def ws_set_event_hidden(
     store = _get_hidden_events_store(hass)
     key = f"{msg['entity_id']}|{msg['uid']}"
     async with hass.data[HIDDEN_EVENTS_LOCK_KEY]:
-        data = await store.async_load()
-        keys = set((data or {}).get("keys", []))
+        data = dict(await store.async_load() or {})
+        keys = set(data.get("keys", []))
         if msg["hidden"]:
             keys.add(key)
         else:
             keys.discard(key)
-        await store.async_save({"keys": sorted(keys)})
+        # Samma lagring håller även händelse-nedräkningarna (se
+        # ws_set_event_countdown) - behåll dem, skriv bara om "keys".
+        data["keys"] = sorted(keys)
+        await store.async_save(data)
     connection.send_result(msg["id"], {"keys": sorted(keys)})
+
+
+def _countdown_is_past(start: str, today: date) -> bool:
+    """True when an event countdown's start date is before today (or unreadable)."""
+    try:
+        return date.fromisoformat(str(start)[:10]) < today
+    except ValueError:
+        return True
+
+
+@websocket_api.websocket_command({vol.Required("type"): "family_planner/get_event_countdowns"})
+@websocket_api.async_response
+async def ws_get_event_countdowns(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Return calendar events marked "Visa i nedräkningen" in the edit dialog.
+
+    Each item is a snapshot (entity_id, uid, summary, start) taken when the
+    event was marked or last saved from the card, so the countdown works
+    for events months ahead without fetching that far in every calendar.
+    Kept in the same store and behind the same lock as hidden events - also
+    a per-event view preference that must work on read-only calendars.
+    """
+    data = await _get_hidden_events_store(hass).async_load()
+    today = dt_util.now().date()
+    items = [
+        item
+        for item in ((data or {}).get("countdowns") or {}).values()
+        if not _countdown_is_past(item.get("start", ""), today)
+    ]
+    connection.send_result(msg["id"], {"items": sorted(items, key=lambda i: str(i.get("start")))})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "family_planner/set_event_countdown",
+        vol.Required("entity_id"): str,
+        vol.Required("uid"): str,
+        vol.Required("enabled"): bool,
+        vol.Optional("summary", default=""): vol.All(str, vol.Length(max=200)),
+        vol.Optional("start", default=""): vol.All(str, vol.Length(max=40)),
+    }
+)
+@websocket_api.async_response
+async def ws_set_event_countdown(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Add/update (enabled) or remove a single event from the countdown row."""
+    key = f"{msg['entity_id']}|{msg['uid']}"
+    if msg["enabled"]:
+        try:
+            date.fromisoformat(msg["start"][:10])
+        except ValueError:
+            connection.send_error(msg["id"], "invalid_start", "start måste vara ett ISO-datum")
+            return
+    store = _get_hidden_events_store(hass)
+    today = dt_util.now().date()
+    async with hass.data[HIDDEN_EVENTS_LOCK_KEY]:
+        data = dict(await store.async_load() or {})
+        countdowns = {
+            k: v
+            for k, v in (data.get("countdowns") or {}).items()
+            if not _countdown_is_past(v.get("start", ""), today)
+        }
+        if msg["enabled"]:
+            countdowns[key] = {
+                "entity_id": msg["entity_id"],
+                "uid": msg["uid"],
+                "summary": msg["summary"],
+                "start": msg["start"],
+            }
+        else:
+            countdowns.pop(key, None)
+        data["countdowns"] = countdowns
+        data.setdefault("keys", [])
+        await store.async_save(data)
+    connection.send_result(
+        msg["id"], {"items": sorted(countdowns.values(), key=lambda i: str(i.get("start")))}
+    )

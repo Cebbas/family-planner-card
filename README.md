@@ -125,6 +125,23 @@ kvar och sorterar automatiskt på närmast i tid.
   dagar sedan").
 - Poster utan giltigt datum eller med ogiltig entitet hoppas över tyst.
 
+### Kalenderhändelser i nedräkningen
+
+Vill du räkna ner till en enskild kalenderhändelse, t.ex. en match, behövs
+ingen sensor. Öppna händelsen i veckoschemat eller månadskalendern och
+kryssa i **Visa i nedräkningen**. Den dyker då upp i nedräkningsraden med
+titeln och ikonen från ikon-nyckelorden (annars en kalenderikon), och
+sorteras in bland de andra nedräkningarna.
+
+- Sparas direkt i integrationen, precis som "Dölj i vecko-/månadskalender",
+  så det fungerar även för skrivskyddade kalendrar (t.ex. en
+  prenumererad spelschemakalender).
+- Kortet sparar en kopia av titel och starttid. Ändrar du händelsen i
+  kortet uppdateras kopian, men ändras den direkt i källkalendern följer
+  nedräkningen inte med - kryssa då ur och i igen.
+- Flyttar du händelsen till en annan kalender tas den bort ur nedräkningen.
+- Händelsen försvinner ur nedräkningen dagen efter att den har passerat.
+
 Exempel på sensor:
 
 ```yaml

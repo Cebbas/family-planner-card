@@ -998,7 +998,7 @@ class FamilyPlannerCard extends HTMLElement {
       .filter((a) => a.entity)
       .map((a, awayIdx) => ({
         key: `away:${awayIdx}`,
-        name: a.name || a.entity,
+        name: this._calendarLabel(a.name, a.entity),
         color: a.color || "#95a5a6",
         calendar_entity: a.entity,
         personIdxs: cfg.persons
@@ -1019,7 +1019,7 @@ class FamilyPlannerCard extends HTMLElement {
       .flatMap(({ p, idx }) =>
         (p.work_calendars || []).map((w, wIdx) => ({
           key: `work:${idx}:${wIdx}`,
-          name: w.name,
+          name: this._calendarLabel(w.name, w.entity),
           color: w.color,
           calendar_entity: w.entity,
           personIdxs: [idx],
@@ -1029,7 +1029,7 @@ class FamilyPlannerCard extends HTMLElement {
       );
     const sharedSources = (cfg.calendars || []).map((c) => ({
       key: `cal:${c.entity}`,
-      name: c.name,
+      name: this._calendarLabel(c.name, c.entity),
       color: c.color,
       calendar_entity: c.entity,
       // Okopplad (default) hamnar kalendern i veckoschemats delade rad
@@ -1359,6 +1359,14 @@ class FamilyPlannerCard extends HTMLElement {
 
   // Person-specifika ikon-nyckelord vinner över globala (matchIcon tar
   // första träffen), så samma ord kan ge olika bild/ikon per person.
+  // Visningsnamn för en kalender: namnet satt i sidopanelen, annars
+  // kalenderns eget namn i HA (friendly_name) - inte det råa entity_id:t.
+  // Normaliseringen fyller i entity_id som namn när inget satts, så det
+  // räknas också som "inget namn".
+  _calendarLabel(name, entityId) {
+    return name && name !== entityId ? name : this._entityLabel(entityId);
+  }
+
   // Läsbart namn för en entitet (friendly_name), annars entity_id:t.
   _entityLabel(entityId) {
     const st = this._hass && this._hass.states ? this._hass.states[entityId] : null;

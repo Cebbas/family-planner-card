@@ -35,3 +35,25 @@ async def test_existing_resources_are_left_alone(hass):
     await _async_remove_lovelace_resource(hass, URL)
 
     assert [i["url"] for i in resources.async_items()] == [other["url"]]
+
+
+async def test_never_writes_lovelace_storage_file_directly(hass, caplog):
+    # Utan lovelace-samlingen: bara en varning, ingen egen Store-skrivning.
+    hass.data.pop("lovelace", None)
+    from homeassistant.helpers import storage
+
+    written = []
+    orig = storage.Store.async_save
+
+    async def _spy(self, data):
+        written.append(self.key)
+        return await orig(self, data)
+
+    storage.Store.async_save = _spy
+    try:
+        await _async_ensure_lovelace_resource(hass, URL)
+        await _async_remove_lovelace_resource(hass, URL)
+    finally:
+        storage.Store.async_save = orig
+    assert "lovelace_resources" not in written
+    assert "för hand" in caplog.text

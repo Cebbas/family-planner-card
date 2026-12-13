@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
 from functools import partial
 from datetime import date
 from pathlib import Path
@@ -169,10 +168,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-_LOVELACE_RESOURCES_STORAGE_KEY = "lovelace_resources"
-_LOVELACE_RESOURCES_STORAGE_VERSION = 1
-
-
 def _lovelace_resources(hass: HomeAssistant):
     """Lovelace egen resurssamling, eller None om den inte går att nå.
 
@@ -198,10 +193,10 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant, url: str) -> None
     tidigare skrevs lagringsfilen direkt, vilket kunde krocka med just det.
     Idempotent på url, så detta är säkert att köra vid varje HA-start.
 
-    Reserv om samlingen inte går att nå (bör inte hända, lovelace är ett
-    beroende i manifest.json): skriv lagringsfilen direkt som förut. I
-    YAML-läge går resurser inte att lägga till programmatiskt - då loggas
-    en uppmaning att lägga till den för hand.
+    Lovelace lagringsfil skrivs aldrig direkt. Går samlingen inte att nå
+    (bör inte hända, lovelace är ett beroende i manifest.json), eller körs
+    Lovelace i YAML-läge, loggas en uppmaning att lägga till resursen för
+    hand.
     """
     resources = _lovelace_resources(hass)
     if resources is not None:
@@ -220,15 +215,11 @@ async def _async_ensure_lovelace_resource(hass: HomeAssistant, url: str) -> None
             )
         return
 
-    store: Store = Store(
-        hass, _LOVELACE_RESOURCES_STORAGE_VERSION, _LOVELACE_RESOURCES_STORAGE_KEY
+    _LOGGER.warning(
+        "Lovelace resurssamling gick inte att nå - lägg till resursen %s "
+        "(type: module) för hand för att kortet ska laddas",
+        url,
     )
-    data = await store.async_load() or {"items": []}
-    items = data.setdefault("items", [])
-    if any(item.get("url") == url for item in items):
-        return
-    items.append({"id": uuid.uuid4().hex, "type": "module", "url": url})
-    await store.async_save(data)
 
 
 async def _async_remove_lovelace_resource(hass: HomeAssistant, url: str) -> None:
@@ -244,18 +235,6 @@ async def _async_remove_lovelace_resource(hass: HomeAssistant, url: str) -> None
             if item.get("url") == url:
                 await resources.async_delete_item(item["id"])
         return
-
-    store: Store = Store(
-        hass, _LOVELACE_RESOURCES_STORAGE_VERSION, _LOVELACE_RESOURCES_STORAGE_KEY
-    )
-    data = await store.async_load()
-    if not data:
-        return
-    items = data.get("items", [])
-    remaining = [item for item in items if item.get("url") != url]
-    if len(remaining) != len(items):
-        data["items"] = remaining
-        await store.async_save(data)
 
 
 class _NoCacheJsView(HomeAssistantView):

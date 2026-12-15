@@ -157,6 +157,13 @@ function calCombinerSourceEntity(uid) {
   return m ? m[1] : null;
 }
 
+// Källan ("calendar.x" eller "__own__") en cal_combiner-händelse ligger i,
+// eller null om uid:t inte har cal_combiners format.
+function calCombinerMarker(uid) {
+  const m = /^(calendar\.[a-z0-9_]+|__own__)::/.exec(String(uid || ""));
+  return m ? m[1] : null;
+}
+
 const MONTH_NAMES = [
   "Januari", "Februari", "Mars", "April", "Maj", "Juni",
   "Juli", "Augusti", "September", "Oktober", "November", "December",
@@ -2447,6 +2454,7 @@ class FamilyPlannerCard extends HTMLElement {
           const ev = weekEventLookup.get(el.dataset.key);
           if (!ev) return;
           this._creatingEvent = this._editingEventFromCalendarEvent(ev);
+          this._loadCombinerSources(this._creatingEvent);
           this._updateMonthCalendar();
         });
       });
@@ -2667,6 +2675,55 @@ class FamilyPlannerCard extends HTMLElement {
     this._update();
   }
 
+  // "Källkalender"-valet: bara när händelsen ligger i en sammanslagen
+  // cal_combiner-kalender med fler än en källa man kan flytta till, och
+  // kalendern inte samtidigt byts (då flyttas den ju dit istället).
+  _combinerSourceFieldHtml(ce, isEdit, canWrite) {
+    if (!isEdit || !ce.combinerSources || ce.recurrenceId || ce.targetEntity !== ce.originalEntity) return "";
+    const current = ce.combinerSources.find((s) => s.id === ce.combinerMarker);
+    if (!current || !current.can_delete) return "";
+    const options = ce.combinerSources.filter((s) => s.id === ce.combinerMarker || s.can_create);
+    if (options.length < 2) return "";
+    return `
+        <div class="fpc-create-field">
+          <label class="fpc-create-field-label">Källkalender</label>
+          <select id="fpc-ce-combiner-source" ${!canWrite ? "disabled" : ""}>
+            ${options
+              .map(
+                (src) =>
+                  `<option value="${fpcEsc(src.id)}"${src.id === ce.combinerTarget ? " selected" : ""}>${fpcEsc(src.name)}</option>`
+              )
+              .join("")}
+          </select>
+        </div>`;
+  }
+
+  // Är händelsen från en sammanslagen cal_combiner-kalender (0.0.34+) hämtas
+  // dess källor, så dialogen kan visa "Källkalender" och flytta händelsen
+  // mellan dem. Inte cal_combiner, äldre version eller fel = inget val visas.
+  async _loadCombinerSources(ce) {
+    if (!this._hass || !ce || !ce.combinerMarker || ce.recurrenceId) return;
+    try {
+      const res = await this._hass.callWS({ type: "cal_combiner/event_sources", entity_id: ce.originalEntity });
+      if (this._creatingEvent !== ce) return;
+      ce.combinerSources = (res && res.sources) || [];
+      this._syncCreateEventDialog(true);
+    } catch (err) {
+      // Inte en cal_combiner-kalender (eller äldre version) - inget att visa.
+    }
+  }
+
+  // Ska sparandet flytta händelsen till en annan källa i samma
+  // sammanslagna kalender? (Byte av själva kalendern hanteras separat.)
+  _isCombinerMove(ce) {
+    return !!(
+      ce.combinerSources &&
+      ce.combinerTarget &&
+      ce.combinerTarget !== ce.combinerMarker &&
+      ce.targetEntity === ce.originalEntity
+    );
+  }
+
   async _saveEditingEvent() {
     const ce = this._creatingEvent;
     if (!this._hass || !ce || !ce.uid || !ce.summary || !ce.summary.trim()) return;
@@ -2712,6 +2769,23 @@ class FamilyPlannerCard extends HTMLElement {
         this._syncCreateEventDialog(true);
         return;
       }
+    } else if (this._isCombinerMove(ce)) {
+      // Flytt mellan källor: cal_combiner skapar i målkällan (med de
+      // redigerade fälten) och tar sedan bort ur ursprunget.
+      try {
+        await this._hass.callWS({
+          type: "cal_combiner/move_event",
+          entity_id: ce.originalEntity,
+          uid: ce.uid,
+          target: ce.combinerTarget,
+          event: this._buildEventPayload(ce),
+        });
+      } catch (err) {
+        this._creatingEventSaving = false;
+        this._creatingEventError = "Kunde inte flytta: " + ((err && err.message) || "okänt fel");
+        this._syncCreateEventDialog(true);
+        return;
+      }
     } else {
       try {
         const payload = {
@@ -2736,7 +2810,7 @@ class FamilyPlannerCard extends HTMLElement {
     // nytt uid som vi inte känner till, så den tas då bort ur nedräkningen.
     if (ce.countdown) {
       const cdUid = this._eventCountdownUid(ce);
-      if (ce.targetEntity !== ce.originalEntity) {
+      if (ce.targetEntity !== ce.originalEntity || this._isCombinerMove(ce)) {
         await this._setEventCountdown(ce.originalEntity, cdUid, false);
       } else {
         await this._setEventCountdown(ce.originalEntity, cdUid, true, ce.summary, this._creatingEventStart(ce));
@@ -3162,6 +3236,7 @@ class FamilyPlannerCard extends HTMLElement {
         const ev = events[Number(el.dataset.idx)];
         if (!ev) return;
         this._creatingEvent = this._editingEventFromCalendarEvent(ev);
+        this._loadCombinerSources(this._creatingEvent);
         this._updateMonthCalendar();
       });
     });
@@ -3334,6 +3409,11 @@ class FamilyPlannerCard extends HTMLElement {
       // Satt när händelsen kommer från en av cal_combiners källkalendrar
       // (inte dess egen kalender) - se calCombinerSourceEntity().
       combinerSource: calCombinerSourceEntity(ev.uid),
+      // Flytt mellan källorna i en sammanslagen cal_combiner-kalender (se
+      // _loadCombinerSources). combinerSources fylls i asynkront.
+      combinerMarker: calCombinerMarker(ev.uid),
+      combinerTarget: calCombinerMarker(ev.uid),
+      combinerSources: null,
       countdown: this._hasEventCountdown(
         ev.sourceEntity,
         ev.recurrence_id ? `${ev.uid}#${ev.recurrence_id}` : ev.uid
@@ -3417,6 +3497,7 @@ class FamilyPlannerCard extends HTMLElement {
               .join("")}
           </select>
         </div>
+        ${this._combinerSourceFieldHtml(ce, isEdit, canWrite)}
         <div class="fpc-create-checkbox-row">
           <input type="checkbox" id="fpc-ce-allday" ${ce.allDay ? "checked" : ""} />
           <label for="fpc-ce-allday">Heldag</label>
@@ -3571,7 +3652,15 @@ class FamilyPlannerCard extends HTMLElement {
     });
     dialog.querySelector("#fpc-ce-target").addEventListener("change", (ev) => {
       this._creatingEvent.targetEntity = ev.target.value;
+      // Källvalet gäller bara inom samma sammanslagna kalender.
+      this._syncCreateEventDialog(true);
     });
+    const combinerSel = dialog.querySelector("#fpc-ce-combiner-source");
+    if (combinerSel) {
+      combinerSel.addEventListener("change", (ev) => {
+        this._creatingEvent.combinerTarget = ev.target.value;
+      });
+    }
     dialog.querySelector("#fpc-ce-allday").addEventListener("change", (ev) => {
       this._creatingEvent.allDay = ev.target.checked;
       this._syncCreateEventDialog(true);

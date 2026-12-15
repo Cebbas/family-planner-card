@@ -127,6 +127,12 @@ kvar och sorterar automatiskt på närmast i tid.
 
 ### Kalenderhändelser i nedräkningen
 
+**Flytta mellan källor i en Cal Combiner-kalender:** ligger händelsen i en
+sammanslagen kalender från Cal Combiner (0.0.34+) visar redigeringsdialogen
+även **Källkalender**. Välj en annan källa, till exempel *Jobb* i stället för
+*Familj (egen)*, och spara, så flyttas händelsen dit. Bara källor som kan ta
+emot nya händelser visas. Valet finns inte för återkommande händelser.
+
 Vill du räkna ner till en enskild kalenderhändelse, t.ex. en match, behövs
 ingen sensor. Öppna händelsen i veckoschemat eller månadskalendern och
 kryssa i **Visa i nedräkningen** (rutan finns även när du skapar en ny
@@ -142,7 +148,7 @@ sorteras in bland de andra nedräkningarna.
   uppdateras när du sparar händelsen i kortet, och när kortet ser att
   den ändrats i källkalendern (t.ex. en flyttad match) - så fort den
   ligger i den månad/vecka som visas.
-- Flyttar du händelsen till en annan kalender tas den bort ur nedräkningen.
+- Flyttar du händelsen till en annan kalender eller källa tas den bort ur nedräkningen.
 - Händelsen försvinner ur nedräkningen dagen efter att den har passerat.
 
 Exempel på sensor:

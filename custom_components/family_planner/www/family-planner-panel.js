@@ -265,7 +265,7 @@ class FamilyPlannerPanel extends HTMLElement {
 
   _updateMenuButton() {
     const btn = this.querySelector("#fpp-menu-btn");
-    if (btn) btn.style.display = this._narrow ? "" : "none";
+    if (btn) btn.style.display = this._narrow ? "inline-flex" : "none";
   }
 
   _toggleMenu() {
@@ -1186,7 +1186,7 @@ class FamilyPlannerPanel extends HTMLElement {
   }
 
   _render() {
-    const narrowDisplay = this._narrow ? "" : "none";
+    const narrowDisplay = this._narrow ? "inline-flex" : "none";
     this.innerHTML = `
       <style>
         :host, .fpp-root { display: block; height: 100%; box-sizing: border-box; }
@@ -1196,15 +1196,19 @@ class FamilyPlannerPanel extends HTMLElement {
           min-height: 100vh;
         }
         .fpp-header {
-          display: flex; align-items: center; gap: 12px;
-          padding: 0 16px; height: 64px;
+          display: flex; align-items: center; gap: 8px;
+          padding: 0 12px 0 16px; height: var(--header-height, 56px);
+          position: sticky; top: 0; z-index: 4;
+          border-bottom: var(--app-header-border-bottom, none);
           background: var(--app-header-background-color, var(--primary-color));
           color: var(--app-header-text-color, white);
         }
-        .fpp-header-title { font-size: 1.25em; font-weight: 500; flex: 1; }
+        .fpp-header-title { font-size: 20px; font-weight: 400; flex: 1; min-width: 0;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #fpp-menu-btn {
           display: ${narrowDisplay}; background: none; border: none; color: inherit;
-          font-size: 1.4em; cursor: pointer; padding: 8px;
+          cursor: pointer; padding: 8px; margin-left: -4px; border-radius: 50%;
+          align-items: center; justify-content: center;
         }
         #fpp-status { font-size: 0.85em; opacity: 0.85; margin-right: 4px; }
         #fpp-save-btn {
@@ -1289,10 +1293,43 @@ class FamilyPlannerPanel extends HTMLElement {
           display: flex; align-items: center; gap: 6px; font-size: 0.85em;
           border: 1px solid var(--divider-color); border-radius: 16px; padding: 5px 10px;
         }
+        /* Samma formspråk som Cal Combiner/Cal Activity/Family Todo-panelerna. */
+        #fpp-menu-btn:hover { background: rgba(127,127,127,0.18); }
+        #fpp-menu-btn ha-icon { --mdc-icon-size: 24px; }
+        #fpp-save-btn { min-height: 36px; letter-spacing: .01em; transition: filter .15s; }
+        #fpp-save-btn:hover:not(:disabled) { filter: brightness(0.95); }
+        .fpp-tabs { max-width: none; justify-content: safe center; }
+        .fpp-tab { font-weight: 500; transition: color .15s; }
+        .fpp-tab:hover { color: var(--primary-text-color); }
+        .fpp-content .fpp-section {
+          background: var(--card-background-color);
+          border: 1px solid var(--ha-card-border-color, var(--divider-color));
+          border-radius: var(--ha-card-border-radius, 12px);
+          box-shadow: var(--ha-card-box-shadow, none);
+          padding: 18px 16px 8px;
+        }
+        .fpp-item-card { border-radius: 12px; background: var(--secondary-background-color, var(--card-background-color));
+          background: color-mix(in srgb, var(--secondary-background-color, #eee) 45%, var(--card-background-color)); }
+        .fpp-root input[type="text"], .fpp-root input[type="number"], .fpp-root input[type="url"],
+        .fpp-root input[type="date"], .fpp-root select, .fpp-root textarea {
+          min-height: 40px; border-radius: 8px; padding: 8px 12px; font-family: inherit;
+          border: 1px solid var(--divider-color); background: var(--card-background-color);
+          color: var(--primary-text-color); box-sizing: border-box; transition: border-color .15s, box-shadow .15s; }
+        .fpp-root input:focus, .fpp-root select:focus, .fpp-root textarea:focus {
+          outline: none; border-color: var(--primary-color);
+          box-shadow: 0 0 0 2px rgba(3,169,244,0.25);
+          box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary-color) 28%, transparent); }
+        .fpp-root input[type="checkbox"] { accent-color: var(--primary-color); width: 18px; height: 18px; }
+        .fpp-add { border-radius: 18px; min-height: 40px; font-weight: 500; transition: background .15s; }
+        .fpp-add:hover { background: rgba(3,169,244,0.08);
+          background: color-mix(in srgb, var(--primary-color) 10%, transparent); }
+        .fpp-image-picker-btn { border-radius: 18px; min-height: 36px; padding: 8px 14px; }
+        .fpp-remove { border-radius: 50%; }
+        .fpp-remove:hover { background: rgba(219,68,55,0.1); }
       </style>
       <div class="fpp-root">
         <div class="fpp-header">
-          <button id="fpp-menu-btn">☰</button>
+          <button id="fpp-menu-btn" title="Meny" aria-label="Meny"><ha-icon icon="mdi:menu"></ha-icon></button>
           <div class="fpp-header-title">Familjeplanering</div>
           <div id="fpp-status"></div>
           <button id="fpp-save-btn">Spara</button>
